@@ -1,363 +1,423 @@
-# DeFi ETH Collateral LTV Simulation — ACTUS RiskService
+# ACTUS Risk Extension — Multi-Domain Financial Risk Simulation Platform
 
-## Overview
+## What This Project Is
 
-This project extends the [ACTUS RiskService](https://github.com/actusfrf/actus-riskservice) with a custom **CollateralLTVModel** behavioral risk model that simulates ETH-collateralized DeFi loan liquidation mechanics.
+This is an extended implementation of the [ACTUS](https://www.actusfrf.org/) (Algorithmic Contract Types Unified Standard) financial contract simulation framework. It adds **40+ custom behavioral risk models** on top of the standard ACTUS risk service, enabling scenario-driven cash flow simulation across five financial domains: DeFi liquidation, stablecoin reserves, hybrid treasury management, supply chain tariff risk, and dynamic discounting.
 
-Two scenarios are included as Postman collections:
+The platform consists of three Dockerized Java services (risk service on port 8082, simulation engine on port 8083, MongoDB on port 27018) orchestrated via Docker Compose. You submit financial contracts and risk scenarios as JSON via REST API, and the engine returns time-series cash flow events showing how instruments behave under stress.
 
-| Collection | Scenario | ETH Pattern | Rate Pattern |
-|---|---|---|---|
-| `ETH-Liq-LTV-Coll1-mon-30` | Steady crash (stress test) | $2,775 → $1,870 | 5% → 7.62% rising |
-| `ETH-Liq-LTV-Coll2-Mon-30` | Crash + bounce (realistic) | $3,310 → $1,850 → $1,970 | 2.5% → 11.8% → 2.7% |
+## Repository Structure
 
-Both scenarios simulate a **$5,000 USDC PAM loan over 30 days** with competing behavioral risks:
-- **CollateralLTVModel** — triggers partial repayment when ETH collateral value falls and LTV exceeds 75%
-- **TwoDimensionalPrepaymentModel** — triggers prepayment when market rates fall below contract rate
+```
+ACTUS-RISK-EXTENSION/
+├── actus-riskservice/          # Extended risk service (port 8082) — Spring Boot + MongoDB
+│   ├── actus-core/             # ACTUS core library (Maven, embedded dependency)
+│   ├── src/main/java/org/actus/risksrv3/
+│   │   ├── controllers/        # REST endpoints + exception handlers
+│   │   ├── models/             # MongoDB document classes for all risk models
+│   │   ├── repository/         # Spring Data MongoDB repositories
+│   │   ├── utils/              # Behavioral model computation logic
+│   │   ├── core/               # Contract model, state space, day-count conventions
+│   │   └── Risksrv3Application.java
+│   ├── simulations/            # Pre-built simulation JSON files
+│   │   ├── hosted/             # Simulations configured for hosted deployment
+│   │   └── local/              # Simulations configured for localhost
+│   ├── runners/                # Node.js + PowerShell simulation runners
+│   ├── scripts/                # Python data loaders (CoinGecko, Etherscan, DeFi Llama)
+│   ├── Dockerfile
+│   └── build.gradle.kts
+├── actus-service/              # ACTUS simulation engine (port 8083) — Spring Boot
+│   ├── actus-core/             # Same ACTUS core library (copied during build)
+│   ├── src/main/java/org/actus/webapp/
+│   │   ├── controllers/        # EventController, RiskFactor20Controller
+│   │   ├── models/             # Input/output data models
+│   │   └── utils/              # Risk factor model providers
+│   ├── Dockerfile
+│   └── build.gradle.kts
+├── actus-docker-networks/      # Docker Compose configurations
+│   ├── quickstart-docker-actus-rf20-local.yml   # Both services built locally
+│   └── build-and-run.bat       # Automated build + deploy script
+├── start-risk-actusservice-local.bat      # Build both services from source + deploy
+└── README.md
+```
 
----
+## Technology Stack
+
+| Component | Technology | Version |
+|---|---|---|
+| Language | Java | 17 (Eclipse Temurin) |
+| Framework | Spring Boot | 3.3.4 (riskservice), 3.3.1 (actus-service) |
+| Build Tool | Gradle | 8.4 |
+| Core Library Build | Maven | 3.9.4 |
+| Database | MongoDB Community | 6.0 |
+| Core Library | actus-core | 1.1.0 |
+| Container Runtime | Docker + Docker Compose | Required |
+| CI/CD | GitHub Actions | Tag-triggered multi-arch Docker Hub publish |
+
+## Simulation Domains and Behavioral Risk Models
+
+Every model listed below exists as working Java source code in the `actus-riskservice/src/` directory with corresponding MongoDB document classes, Spring Data repositories, REST endpoints, and exception handlers.
+
+### 1. DeFi Liquidation and Collateral Monitoring
+
+Models collateral-backed DeFi lending with ETH price crash scenarios, health factor monitoring, and cascading liquidation mechanics.
+
+| Model | Purpose |
+|---|---|
+| CollateralLTVModel | Monitors LTV ratio; triggers partial repayment or full liquidation when thresholds breach |
+| BufferLTVModel | Buffer-based LTV variant for tiered liquidation |
+| HealthFactorModel | Aave-style health factor computation across multi-collateral positions |
+| CollateralVelocityModel | Rate of collateral value decline — urgency escalation |
+| CollateralRebalancingModel | Portfolio rebalancing triggers with ETF flow sensitivity |
+| CorrelationRiskModel | Cross-asset correlation spikes (ETH/BTC) during stress |
+| CascadeProbabilityModel | Systemic cascade risk from aggregate pool LTV and market depth |
+| GasOptimizationModel | Ethereum gas price impact on liquidation execution timing |
+| InvoiceMaturityModel | Real-world asset (RWA) collateral with credit degradation |
+
+Pre-built simulations cover time scales from secondly to monthly, including: `ETH-Liq-Coll1-1minute-seconds.json`, `ETH-Liq-Coll1-1hour-minutely.json`, `ETH-Liq-Coll1-1week-hourly.json`, `ETH-Liq-LTV-TPP-COM-COL-BUF-SELL-1mon-30-100Y3M-daily-FIXED-V5.json`, and more.
+
+### 2. Stablecoin Reserve Monitoring
+
+Models stablecoin reserve adequacy, de-peg stress, and regulatory compliance drift.
+
+| Model | Purpose |
+|---|---|
+| BackingRatioModel | Monitors total reserves vs circulating supply; triggers on under-backing |
+| RedemptionPressureModel | De-peg deviation drives redemption cascades |
+| AssetQualityModel | Reserve asset credit quality degradation |
+| ComplianceDriftModel | Regulatory compliance metric deterioration |
+| ConcentrationDriftModel | Reserve concentration risk across asset classes |
+| EarlyWarningModel | Composite early warning indicator |
+| MaturityLadderModel | Reserve maturity mismatch analysis |
+| ContinuousAttestationModel | Real-time proof-of-reserves verification |
+
+Pre-built simulations include multi-contract portfolios (100K+ notional), adaptive epoch monitoring, and 3-phase demo scenarios (normal → stress → recovery).
+
+### 3. Hybrid Treasury Management
+
+Models corporate/DAO treasury allocation across TradFi and DeFi instruments with BTC/ETH exposure.
+
+| Model | Purpose |
+|---|---|
+| AllocationDriftModel | Portfolio allocation deviation from target weights |
+| LiquidityBufferModel | Cash buffer adequacy monitoring |
+| YieldArbitrageModel | Cross-venue yield opportunity detection |
+| CashConversionCycleModel | Working capital cycle optimization |
+| FairValueComplianceModel | Mark-to-market compliance for crypto holdings |
+| IntegratedStressModel | Multi-factor stress scenario integration |
+| PegStressModel | Stablecoin peg stress impact on treasury |
+| RegulatoryDeRiskModel | Regulatory event-driven de-risking triggers |
+| ScheduledCashFlowModel | Scheduled obligation cash flow management |
+
+Pre-built simulations include multi-contract CLM (Call Money), COM (Commodity), PAM (Principal at Maturity) combinations with BTC/ETH market data, and consolidated treasury views.
+
+### 4. Supply Chain Tariff Risk
+
+Models trade finance under tariff regimes with FX hedging using ACTUS Swap (SWAPS) and Plain Vanilla Interest Rate Swap (SWPPV) contract types.
+
+| Model | Purpose |
+|---|---|
+| TariffSpreadModel | Import tariff cost spread impact on loan economics |
+| RevenueElasticityModel | Revenue sensitivity to tariff-driven demand changes |
+| PortCongestionModel | Port delay cost impact on working capital |
+| FXTariffCorrelationModel | Currency-tariff correlation during trade disputes |
+| HedgeEffectivenessModel | FX/rate hedge effectiveness measurement (30/50/70/80% scenarios) |
+| WorkingCapitalStressModel | Working capital squeeze under combined tariff + FX stress |
+
+Pre-built simulations cover India-US (textiles, gems, marine), China-US (electronics), and Mexico-US (auto parts) trade corridors with baseline vs stressed scenarios, portfolio-level aggregation, and what-if analysis.
+
+### 5. Dynamic Discounting
+
+Models supply chain finance with early settlement incentives, factoring decisions, and cash pool optimization.
+
+| Model | Purpose |
+|---|---|
+| EarlySettlementModel | Linear and step-wise early payment discount curves |
+| FactoringDecisionModel | Factor vs hold decision optimization |
+| PenaltyAccrualModel | Late payment penalty accumulation |
+| OptimalPaymentTimingModel | Optimal payment date calculation |
+| SupplierUrgencyModel | Supplier cash urgency scoring |
+| CashPoolOptimizationModel | Central cash pool allocation across AP/AR |
+
+Pre-built simulations include multi-contract AR/AP/Cash portfolios with time-epoch-based sequential evaluation.
+
+## ACTUS Contract Types Supported
+
+The actus-core library (v1.1.0) embedded in this project implements these contract types: PAM (Principal at Maturity), ANN (Annuity), NAM (Negative Amortizer), LAM (Linear Amortizer), LAX (Exotic Linear Amortizer), CLM (Call Money), CSH (Cash), COM (Commodity), STK (Stock), FXOUT (FX Outright), SWPPV (Plain Vanilla Interest Rate Swap), SWAPS (Swap), UMP (Undefined Maturity Profile), OPTNS (Option), FUTUR (Future), CAPFL (Cap Floor), CEG (Credit Enhancement Guarantee), CEC (Credit Enhancement Collateral), BCS (Boundary Controlled Switch).
 
 ## Prerequisites
 
-Make sure you have the following installed and running:
+### 1. Docker Desktop (Required — Must Be Installed AND Running)
 
-- **Docker Desktop** (with WSL2 backend on Windows)
-- **Postman** (for running the simulation collections)
-- **Git** (to clone repos)
+Docker Desktop must be **installed and manually opened** before you can build or start any services. It does not auto-start — you need to launch it yourself each time.
 
----
+**Install Docker Desktop:**
+- **Windows:** https://docs.docker.com/desktop/setup/install/windows-install/ — during installation, enable the WSL2 backend when prompted
+- **macOS:** https://docs.docker.com/desktop/setup/install/mac-install/
+- **Linux:** https://docs.docker.com/desktop/setup/install/linux/
 
-## Step 1: Clone and Set Up the Modified RiskService
+**Before every session:**
+1. Open Docker Desktop from your Start Menu (Windows), Applications (macOS), or launcher (Linux)
+2. Wait until the Docker whale icon in your system tray becomes steady (not animating) — this means Docker is ready
+3. Only then proceed to the setup/build steps below
 
-The standard `actus-riskservice` does not include the CollateralLTVModel. You need the modified version.
+**Verify Docker is installed and running:**
+```bash
+docker --version
+docker compose version
+```
+
+If either command fails with "docker is not recognized" or "Cannot connect to the Docker daemon", Docker Desktop is either not installed or not running.
+
+### 2. Git (Required)
+
+Needed to clone this repository.
+- **Windows:** https://git-scm.com/download/win
+- **macOS:** `brew install git` or https://git-scm.com/download/mac
+- **Linux:** `sudo apt install git` (Ubuntu/Debian) or `sudo yum install git` (RHEL/CentOS)
+
+### 3. Postman (Recommended)
+
+For running pre-built simulation collections via GUI. Download from https://www.postman.com/downloads/
+
+Alternatively, you can use `curl`, the included Node.js runner, or the PowerShell runner.
+
+### 4. Node.js 18+ (Optional)
+
+Required only if you want to use the Node.js simulation runners in `actus-riskservice/runners/`. Download from https://nodejs.org/
+
+### 5. Python 3.8+ (Optional)
+
+Required only if you want to use the data loader scripts in `actus-riskservice/scripts/` to pull live market data from CoinGecko, Etherscan, DeFi Llama, etc.
 
 ```bash
-# Clone the riskservice
-git clone https://github.com/actusfrf/actus-riskservice.git
-cd actus-riskservice
-
-# Clone actus-core dependency (required by Dockerfile)
-git clone https://github.com/simplexityware/actus-core.git
+pip install requests
 ```
 
-### Apply the Modified Files
+## Setup Instructions
 
-Copy the following modified/new files into the cloned repo. These are the files that implement the CollateralLTV feature:
+> **Important:** Before running any of the commands below, you must **open Docker Desktop** and wait until it is fully started (the Docker whale icon in your system tray should be steady, not animating). The build and compose commands will fail if Docker Desktop is not running.
 
-**New files to create (4 files):**
+### Option A: Using the Startup Script (Recommended)
 
-| File | Location in repo |
-|---|---|
-| `CollateralLTVModel.java` | `src/main/java/org/actus/risksrv3/utils/` |
-| `CollateralLTVModelData.java` | `src/main/java/org/actus/risksrv3/models/` |
-| `CollateralLTVModelStore.java` | `src/main/java/org/actus/risksrv3/repository/` |
-| `CollateralLTVModelNotFoundException.java` | `src/main/java/org/actus/risksrv3/controllers/` |
+This builds both the risk service and ACTUS simulation engine from source and starts all containers.
 
-**Existing files to replace (3 files):**
+**Step 1:** Open Docker Desktop and wait for it to fully start (whale icon steady in system tray).
 
-| File | Location in repo |
-|---|---|
-| `RiskDataManager.java` | `src/main/java/org/actus/risksrv3/controllers/` |
-| `RiskObservationHandler.java` | `src/main/java/org/actus/risksrv3/controllers/` |
-| `ContractModel.java` | `src/main/java/org/actus/risksrv3/core/attributes/` |
+**Step 2:** Open a terminal (Command Prompt, PowerShell, or Git Bash) and navigate to the repo root:
 
-> **Note:** Source code for all 7 files is provided separately in the `src/` folder alongside this README.
+```cmd
+cd C:\CHAINAIM3003\mcp-servers\ACTUS-RISK-EXTENSION
+```
 
----
+**Step 3:** Run the startup script:
 
-## Step 2: Build the Custom Docker Image
+```cmd
+start-risk-actusservice-local.bat
+```
 
-From inside the `actus-riskservice` folder:
+**What this script does (6 steps):**
+1. Copies `actus-core` from `actus-riskservice/` into `actus-service/` build context
+2. Builds the risk service Docker image (`actus-risksrv3-custom:latest`) with `--no-cache`
+3. Builds the ACTUS simulation engine Docker image (`actus-server-rf20-custom:latest`) with `--no-cache`
+4. Stops any existing containers
+5. Starts all services via Docker Compose
+6. Shows the risk service logs
+
+**Build time:** 5–10 minutes per service (Gradle downloads dependencies inside the container).
+
+### Option B: Using the Build-and-Run Script
+
+**Step 1:** Open Docker Desktop and wait for it to fully start.
+
+**Step 2:** Open a terminal and navigate to the `actus-docker-networks` directory:
+
+```cmd
+cd C:\CHAINAIM3003\mcp-servers\ACTUS-RISK-EXTENSION\actus-docker-networks
+```
+
+**Step 3:** Run:
+
+```cmd
+build-and-run.bat
+```
+
+This script handles everything: teardown of old containers, Docker builder cache cleanup, actus-core copy, both Docker image builds (no-cache), and startup.
+
+### Option C: Manual Steps (Any OS)
+
+**Step 1:** Open Docker Desktop and wait for it to fully start.
+
+**Step 2:** Open a terminal and navigate to the repo root.
+
+**Step 3:** Run these commands one by one:
 
 ```bash
-docker build -t actus-risksrv3-custom:latest .
+# Copy actus-core into actus-service build context
+# (actus-core lives in actus-riskservice/actus-core and must also be present in actus-service/)
+cp -r actus-riskservice/actus-core actus-service/actus-core
+# On Windows CMD use: xcopy /E /I /Q actus-riskservice\actus-core actus-service\actus-core
+
+# Build risk service Docker image (port 8082)
+docker build --no-cache -t actus-risksrv3-custom:latest actus-riskservice/
+
+# Build ACTUS simulation engine Docker image (port 8083)
+docker build --no-cache -t actus-server-rf20-custom:latest actus-service/
+
+# Stop any existing containers
+docker compose -f actus-docker-networks/quickstart-docker-actus-rf20-local.yml down
+
+# Start all services
+docker compose -f actus-docker-networks/quickstart-docker-actus-rf20-local.yml up -d
 ```
 
-This build takes **5–10 minutes** (Gradle downloads dependencies inside the container). Wait for:
+### Verify Services Are Running
 
-```
-Successfully built <image-id>
-Successfully tagged actus-risksrv3-custom:latest
-```
-
----
-
-## Step 3: Set Up Docker Compose Network
-
-Clone the ACTUS Docker networks repo:
+After starting containers, wait 30–60 seconds for Java compilation to complete, then check logs:
 
 ```bash
-git clone https://github.com/actusfrf/actus-docker-networks.git
-cd actus-docker-networks
+docker compose -f actus-docker-networks/quickstart-docker-actus-rf20-local.yml logs actus-riskserver-ce
 ```
 
-Edit `quickstart-docker-actus-rf20.yml` — find the `actus-riskserver-ce` service and change its image:
-
-```yaml
-# BEFORE:
-image: actusfrf/actus-riskserver-ce:latest
-
-# AFTER:
-image: actus-risksrv3-custom:latest
+You should see output ending with:
 ```
-
----
-
-## Step 4: Start the Containers
-
-```bash
-docker compose -f quickstart-docker-actus-rf20.yml up -d
-```
-
-You should see 4 containers start:
-
-```
-✔ Container actus-docker-networks-mongodb-1              Started
-✔ Container actus-docker-networks-actus-server-rf20-1   Started
-✔ Container actus-docker-networks-actus-riskserver-ce-1 Started
-```
-
----
-
-## Step 5: Wait for the RiskService to Compile and Start
-
-The riskservice **compiles Java source code on startup**. This takes **3–5 minutes**.
-
-Monitor the logs:
-
-```bash
-docker compose -f quickstart-docker-actus-rf20.yml logs actus-riskserver-ce
-```
-
-Wait until you see:
-
-```
-Found 5 MongoDB repository interfaces.
+Found N MongoDB repository interfaces.
 Tomcat started on port 8082 (http)
 Started Risksrv3Application in X seconds
 ```
 
-> **Important:** `Found 5 MongoDB repository interfaces` confirms the CollateralLTVModel is correctly loaded. If you see only 4, the new files were not applied correctly.
+The number of MongoDB repository interfaces confirms how many risk model stores are loaded. With all models, expect 20+ repositories.
 
+**Quick health check:**
+```bash
+curl http://localhost:8082/findAllReferenceIndexes
+curl http://localhost:8082/findAllScenarios
+```
 
+Both should return `[]` (empty arrays) on a fresh start, confirming the services are responding.
 
-## Step 6: Import the Postman Collections
+## Running Simulations
 
-1. Open Postman
-2. Click **Import**
-3. Import both collection files:
-   - `ETH-Liq-LTV-Coll1-mon-30_postman_collection.json`
-   - `ETH-Liq-LTV-Coll2-Mon-30_postman_collection.json`
+### Method 1: Postman Collections
 
----
+The `actus-riskservice/simulations/` directory contains 100+ pre-built simulation JSON files organized by domain. Each file is a Postman collection with requests that must be executed in order.
 
-## Step 8: Run a Simulation
+1. Open Postman and click Import
+2. Navigate to `actus-riskservice/simulations/local/` (for localhost) or `simulations/hosted/` (for remote deployment)
+3. Import a collection JSON file
+4. Click the collection name → Run Collection → Run
 
-Each collection has **10 requests** that must be run **in order**:
+Each collection follows the same pattern: load reference indexes (market data time series) → load behavioral models → register scenario → verify data → execute simulation.
 
-| Step | Request Name | Method | Port | Purpose |
-|---|---|---|---|---|
-| 1 | Add DeFi Rate Index | POST | 8082 | Load interest rate time series |
-| 2 | Add ETH Price Index | POST | 8082 | Load ETH/USD price time series |
-| 3 | Add Prepayment Model | POST | 8082 | Load 2D prepayment surface |
-| 4 | Add CollateralLTV Model | POST | 8082 | Load LTV liquidation config |
-| 5 | Add Competing-Risk Scenario | POST | 8082 | Register scenario linking all risk factors |
-| 6a | Verify Reference Indexes | GET | 8082 | Confirm data loaded |
-| 6b | Verify Scenarios | GET | 8082 | Confirm scenario registered |
-| 6c | Verify Prepayment Model | GET | 8082 | Confirm model loaded |
-| 6d | Verify CollateralLTV Model | GET | 8082 | Confirm LTV model loaded |
-| 7 | Run Simulation | POST | 8083 | Execute the full simulation |
-
-### Running the Collection
-
-In Postman, click the **collection name → Run collection → Run**.
-
-Or run each request manually in order (1 → 7).
-
----
-
-## Step 9: Understanding the Simulation Output
-
-The final request (Step 7) returns a JSON array of ACTUS contract events. Look for:
-
-- **`PP` events** — Prepayment events. These reduce the notional principal.
-- **`IP` events** — Interest payment events.
-- **`PR` events** — Principal redemption at maturity.
-
-The `payoff` field on each event shows the cash flow amount.
-
-### What to Look for in the Logs
-
-While the simulation runs, watch the riskservice container logs:
+### Method 2: Node.js Runner
 
 ```bash
-docker compose -f quickstart-docker-actus-rf20.yml logs -f actus-riskserver-ce
+cd actus-riskservice/runners
+node run-simulation.js
+# Or with custom hosts:
+node run-simulation.js --risk http://localhost:8082 --sim http://localhost:8083 --output results.json
 ```
 
-You will see real-time LTV calculations like:
+### Method 3: curl
 
-```
-CollateralLTVModel: time=2026-03-09T00:00 ethPrice=2200.0 collateralValue=6600.0 notionalPrincipal=5000.0 LTV=0.75
-CollateralLTVModel: PARTIAL REPAY fraction=0.13333333333333333
-```
+```bash
+# Step 1: Load a reference index (market data)
+curl -X POST http://localhost:8082/addReferenceIndex \
+  -H "Content-Type: application/json" \
+  -d '{"riskFactorID":"ETH_01","marketObjectCode":"ETH_USD","base":1.0,"data":[{"time":"2026-03-01T00:00:00","value":2775}]}'
 
----
+# Step 2: Load a behavioral model
+curl -X POST http://localhost:8082/addCollateralLTVModel \
+  -H "Content-Type: application/json" \
+  -d '{"riskFactorId":"ltv_01","collateralPriceMarketObjectCode":"ETH_USD","collateralQuantity":2.0,"ltvThreshold":0.75,"ltvTarget":0.65,"liquidationThreshold":0.83,"monitoringEventTimes":["2026-03-01T00:00:00"]}'
 
-## Scenario Details
+# Step 3: Register a scenario
+curl -X POST http://localhost:8082/addScenario \
+  -H "Content-Type: application/json" \
+  -d '{"scenarioID":"scn01","riskFactorDescriptors":[{"riskFactorID":"ETH_01","riskFactorType":"ReferenceIndex"},{"riskFactorID":"ltv_01","riskFactorType":"CollateralLTVModel"}]}'
 
-### Coll1 — Steady Crash (Stress Test)
-
-- ETH price: steady decline from $2,775 → $1,870 over 30 days
-- DeFi rate: steady rise from 5.0% → 7.62%
-- LTV triggers: 2 partial repayments (Mar 9 and Mar 19)
-- Prepayment triggers: 1 small event (Mar 4, brief rate window)
-- Final principal: **$3,705** | Total deleveraged: **$1,295**
-
-### Coll2 — Crash + Bounce (Realistic)
-
-- ETH price: crash $3,310 → $1,850, then bounce to $1,970 (based on Jan-Feb 2026 actual market)
-- DeFi rate: spike 2.5% → 11.8%, then normalize to 2.7%
-- LTV triggers: multiple during crash phase (cascade)
-- Prepayment triggers: brief windows during rate normalization
-- Final principal: **$2,871.57** | Total deleveraged: **$2,128.43**
-
----
-
-## Architecture — What Was Changed
-
-### New Files (4 added to actus-riskservice)
-
-**`CollateralLTVModel.java`** — Core behavioral logic. At each monitoring date reads ETH price from the market model, computes LTV = debt ÷ collateral value, and returns:
-- `0.0` — LTV healthy, no action
-- `fraction` (0–1) — partial repayment needed to restore LTV to target
-- `1.0` — full liquidation (83% threshold)
-
-**`CollateralLTVModelData.java`** — MongoDB document storing the model config: collateral quantity, ETH price index code, LTV thresholds, monitoring schedule.
-
-**`CollateralLTVModelStore.java`** — Spring Data repository interface for CRUD operations.
-
-**`CollateralLTVModelNotFoundException.java`** — 404 exception handler.
-
-### Modified Files (3 changed)
-
-**`RiskDataManager.java`** — Added 4 REST endpoints:
-- `POST /addCollateralLTVModel`
-- `GET /findCollateralLTVModel/{id}`
-- `GET /findAllCollateralLTVModels`
-- `DELETE /deleteCollateralLTVModel/{id}`
-
-**`RiskObservationHandler.java`** — Added `CollateralLTVModel` branch in scenario simulation, so the model is loaded and registered alongside prepayment and market models.
-
-**`ContractModel.java`** — Added parsing of `collateralModels` array from contract JSON.
-
----
-
-## CollateralLTV Model Configuration Reference
-
-When calling `POST /addCollateralLTVModel`, the body structure is:
-
-```json
-{
-  "riskFactorId": "ltv_mon_01",
-  "collateralPriceMarketObjectCode": "ETH_USD",
-  "collateralQuantity": 2.0,
-  "ltvThreshold": 0.75,
-  "ltvTarget": 0.65,
-  "liquidationThreshold": 0.83,
-  "monitoringEventTimes": [
-    "2026-02-20T00:00:00",
-    "2026-02-22T00:00:00",
-    "2026-02-24T00:00:00",
-    "2026-02-28T00:00:00"
-  ]
-}
+# Step 4: Run simulation
+curl -X POST http://localhost:8083/rf2/scenarioSimulation \
+  -H "Content-Type: application/json" \
+  -d '{"contracts":[{"contractType":"PAM","statusDate":"2026-02-28T00:00:00","contractRole":"RPA","contractID":"loan01","notionalPrincipal":5000,"nominalInterestRate":0.05,"initialExchangeDate":"2026-03-01T00:00:00","maturityDate":"2026-03-31T00:00:00","dayCountConvention":"30E360","currency":"USD","prepaymentModels":["ltv_01"]}],"scenarioDescriptor":{"scenarioID":"scn01","scenarioType":"scenario"},"simulateTo":"2026-03-31T00:00:00"}'
 ```
 
-| Field | Description |
+### Understanding Simulation Output
+
+The simulation returns a JSON array of ACTUS contract events. Key event types:
+
+| Event Type | Meaning |
 |---|---|
-| `riskFactorId` | Unique ID. Must match the ID in the scenario descriptor and `prepaymentModels` array in contract JSON |
-| `collateralPriceMarketObjectCode` | Must match `marketObjectCode` of a ReferenceIndex already registered |
-| `collateralQuantity` | Amount of collateral posted (e.g. 2.0 ETH) |
-| `ltvThreshold` | LTV ratio that triggers partial repayment (e.g. 0.75 = 75%) |
-| `ltvTarget` | Target LTV after repayment (e.g. 0.65 = 65%) |
-| `liquidationThreshold` | LTV ratio that triggers full liquidation (e.g. 0.83 = 83%) |
-| `monitoringEventTimes` | ISO-8601 datetimes when LTV is evaluated |
+| IED | Initial Exchange Date — loan disbursement |
+| IP | Interest Payment |
+| PP | Prepayment — behavioral model triggered principal reduction |
+| PR | Principal Redemption at maturity |
+| MD | Maturity Date — final settlement |
+| AD | Analysis Date — state snapshot |
 
----
-
-## Contract JSON — How to Link the LTV Model
-
-In the simulation request body, the contract must include the CollateralLTV model ID in the `prepaymentModels` array:
-
-```json
-{
-  "contractType": "PAM",
-  "notionalPrincipal": 5000,
-  "nominalInterestRate": 0.05,
-  "prepaymentModels": [
-    "defi_pp_mon_01",
-    "ltv_mon_01"
-  ]
-}
-```
-
-The scenario descriptor must also include the LTV model:
-
-```json
-{
-  "riskFactorDescriptors": [
-    { "riskFactorID": "ltv_mon_01", "riskFactorType": "CollateralLTVModel" }
-  ]
-}
-```
-
----
-
-## Troubleshooting
-
-**Container shows 0% CPU and 0B memory (hollow circle icon)**
-The riskservice crashed. Check logs: `docker compose -f quickstart-docker-actus-rf20.yml logs actus-riskserver-ce`
-
-**Logs show `Found 4 MongoDB repository interfaces` (not 5)**
-The new Java files were not placed in the correct package directories before building. Re-apply files and rebuild.
-
-**Build shows `package org.actus.risksrv3.riskfactors does not exist`**
-The `actus-core` folder is missing from inside `actus-riskservice/`. Clone it: `git clone https://github.com/simplexityware/actus-core.git` inside the riskservice folder.
-
-**`CollateralLTVModel cannot be converted to BehaviorRiskModelProvider`**
-`CollateralLTVModel.java` is missing `implements BehaviorRiskModelProvider` on the class declaration. The interface is in `org.actus.risksrv3.utils` (same package, no import needed).
-
-**POST returns 405 Method Not Allowed**
-You sent a GET request to a POST endpoint. Change the method in Postman.
-
-**GET `/findCollateralLTVModel/{id}` returns null**
-Known display issue — does not affect simulation. The simulation loads models correctly from MongoDB even when the GET endpoint returns null.
-
-**`localhost:8082` in browser shows Whitelabel Error Page (404)**
-Normal — the riskservice is a REST API with no homepage. Use specific endpoints like `/findAllCollateralLTVModels`.
-
----
+Each event has `time`, `type`, `payoff` (cash flow amount), `currency`, and `states` (notional principal, accrued interest, etc. at that point in time).
 
 ## Port Reference
 
-| Port | Service |
-|---|---|
-| `8082` | ACTUS RiskService (data management — add/get risk factors, scenarios) |
-| `8083` | ACTUS Server (simulation execution — run scenarioSimulation) |
-| `27017` / `27018` | MongoDB |
+| Port | Service | Purpose |
+|---|---|---|
+| 8082 | actus-riskservice | Risk data management REST API (add/query reference indexes, behavioral models, scenarios) |
+| 8083 | actus-service | ACTUS simulation engine (execute scenario simulations, compute cash flows) |
+| 27018 | MongoDB | Persistent storage for risk entities (mapped from container port 27017) |
 
----
+## Data Loader Scripts
 
-## Behavioral Model Theory — Competing Risks
+The `actus-riskservice/scripts/` directory contains Python scripts to pull live market data and load it into the risk service:
 
-This implementation follows **Deng, Quigley, and Van Order (2000)** — "Mortgage Terminations, Heterogeneity and the Exercise of Mortgage Options" — which models prepayment and default as competing risks in a hazard model framework.
+| Script | Data Source | Indexes Produced |
+|---|---|---|
+| `coingecko_eth_data.py` | CoinGecko API | ETH_USD, BTC_USD, WSTETH_USD, USDC_USD |
+| `etherscan_gas_data.py` | Etherscan API | ETH_GAS_PRICE |
+| `defillama_data.py` | DeFi Llama API | POOL_AGG_LTV, MARKET_DEPTH (derived) |
+| `etf_flow_data.py` | Manual CSV / synthetic | ETH_ETF_FLOW |
+| `tradingview_indicators.py` | Computed locally from CoinGecko OHLCV | ETH_RSI, ETH_MACD, ETH_BB_WIDTH, ETH_ATR, ETH_VWAP, ETH_ANNUALIZED_VOL |
+| `load_all_data.py` | All of the above | All indexes |
 
-In this DeFi adaptation:
-- **Prepayment risk** = refinancing incentive when market rates fall below contract rate
-- **Collateral risk** = forced deleveraging when ETH price falls and LTV breaches threshold
+```bash
+cd actus-riskservice/scripts/
+python load_all_data.py --days 90 --post-to http://localhost:8082
+```
 
-Both risks reduce the outstanding principal. When one fires, it changes the state (notional principal) for the other. During an ETH crash, LTV dominates. During rate normalization after recovery, prepayment takes over. The two models run simultaneously on every evaluation date, with the higher return value winning.
+## Troubleshooting
 
----
+**Docker build or compose commands fail immediately:**
+Docker Desktop must be open and fully started before running any build or compose commands. Open Docker Desktop from your Start Menu (Windows), Applications (macOS), or launcher (Linux). Wait for the whale icon in your system tray to become steady (not animating), then try again.
 
-*Built by ChainAim Technologies — ACTUS CollateralLTV Extension v1.0*
+**Build fails with "package org.actus... does not exist":**
+The `actus-core` folder is missing from the service being built. For actus-riskservice, it should be at `actus-riskservice/actus-core/`. For actus-service, copy it: `xcopy /E /I /Q actus-riskservice\actus-core actus-service\actus-core` (Windows) or `cp -r actus-riskservice/actus-core actus-service/actus-core` (Linux/macOS).
+
+**Container starts but immediately exits (0% CPU, 0B memory in Docker Desktop):**
+Check logs: `docker compose -f actus-docker-networks/quickstart-docker-actus-rf20-local.yml logs <service-name>`. Common cause: Java compilation error from a source code issue.
+
+**Port 8082 or 8083 already in use:**
+Stop existing containers first: `docker compose -f actus-docker-networks/quickstart-docker-actus-rf20-local.yml down`. Or check for other processes using the port.
+
+**Simulation returns empty result or error:**
+Make sure you loaded all reference indexes, behavioral models, and the scenario before running the simulation. The requests must be executed in order. Verify with: `curl http://localhost:8082/findAllReferenceIndexes` and `curl http://localhost:8082/findAllScenarios`.
+
+**`localhost:8082` in browser shows "Whitelabel Error Page":**
+This is normal. The risk service is a REST API with no homepage. Use specific endpoints like `/findAllReferenceIndexes`.
+
+**MongoDB connection refused:**
+Ensure the MongoDB container is running: `docker ps`. The risk service connects to `host.docker.internal:27018` by default (configured in `application.properties`).
+
+**`Found 4 MongoDB repository interfaces` instead of expected count:**
+New Java model files were not placed in the correct package directories before building. Re-apply files and rebuild with `--no-cache`.
+
+## CI/CD
+
+The project includes a GitHub Actions workflow (`.github/workflows/actus-riskservice-ci.yml`) that builds and publishes multi-architecture Docker images (amd64 + arm64) to Docker Hub on tag pushes matching `v*`.
+
+## References
+
+- ACTUS Financial Research Foundation: https://www.actusfrf.org/
+- Deng, Quigley, and Van Order (2000) — Competing risk hazard models for mortgage termination
+- Lehar & Parlour (2022) — Systemic Fragility in Decentralized Markets, BIS Working Paper 1062
+- Heimbach & Huang (2024) — DeFi Liquidations, BIS Working Paper 1171
+- Hertel (1997) — Global Trade Analysis Project (GTAP) framework
+- Armington (1969) — Elasticity foundations for trade modeling
